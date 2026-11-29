@@ -6,6 +6,7 @@
 # Sets (SETS, default "1p 1p_eq 2p"): 1p (a ladder per driven l <= 2 mode), 1p_eq (only pairs with an
 # E_eq, --only-eeq), 2p (the NPAIRS best-coupled pairs of parents; PARENTS="2,-2 1,7" names one pair),
 # 2p_sum (each SUM_PARENTS x with its sum-triplet partner, --sum-partner; runs go to ladder_2p).
+# ONE_PARENT=l,n: the 1p and 1p_eq sets of that parent only; default every driven l <= PARENT_LMAX mode.
 # PARENT_LMAX: largest parent l, default 2. NMAX: largest daughter count. LIST_DIRECT=1: rank x + y -> c
 # into out/direct_candidates_<model>.txt. Default model: config.sh's MODELS[1], dsct_M2.0_T7696, or the
 # Slurm array index.
@@ -70,8 +71,10 @@ build_sets() {   # the sets of SETS, built and placed
     fi
     local two=--pairs\ $NPAIRS
     [[ -n ${PARENTS:-} ]] && two=$(printf -- '--parent %s ' $PARENTS)
-    want 1p && build ladder_1p --each-parent
-    want 1p_eq && build ladder_1p_eq --each-parent --only-eeq
+    local one=--each-parent
+    [[ -n ${ONE_PARENT:-} ]] && one="--parent $ONE_PARENT"
+    want 1p && build ladder_1p $one
+    want 1p_eq && build ladder_1p_eq $one --only-eeq
     want 2p && build ladder_2p $two
     want 2p_sum && build ladder_2p_sum $(printf -- '--sum-partner %s ' $SUM_PARENTS)
     want 1p && place ladder_1p ladder_1p

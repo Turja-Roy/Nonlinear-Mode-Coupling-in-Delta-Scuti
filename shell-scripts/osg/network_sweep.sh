@@ -3,6 +3,7 @@
 #
 #   SETS=2p_sum shell-scripts/osg/network_sweep.sh             # MODEL=models/<tag> for another model
 #   BUILD_ONLY=1 SETS=1p shell-scripts/osg/network_sweep.sh    # build and place, no runs
+#   SETS=1p ONE_PARENT=0,1 NMAX=50 shell-scripts/osg/network_sweep.sh   # one parent's ladder, up to 50 daughters
 #
 # Sets, settings and outputs: shell-scripts/network_lib.sh. Compiles and builds on the access point
 # (libraries: shell-scripts/osg/setup.sh, once), then submits one 1-core job per network still to run
@@ -13,17 +14,7 @@
 # Do not start it again while its DAG runs (condor_q): the run folders of the queued networks are emptied.
 
 set -euo pipefail
-source shell-scripts/config.sh
-S=/ospool/ap40/data/$USER/soft
-export SUNDIALS_DIR=$S/sundials HDF5_DIR=$S/mesasdk PATH=$S/gsl/bin:$PATH \
-    PKG_CONFIG_PATH=$S/gsl/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
-setup_python
-mkdir -p build
-flock build/.compile.lock ./compile.sh -j 4 network_build network_run
-! ldd build/network_run | grep 'not found' || exit 1
-rm -rf build/lib; mkdir build/lib
-ldd build/network_run | awk '$3 ~ /^\// {print $3}' | grep -vE '/(libc|libm|libpthread|libdl|librt|ld-linux[^/]*)\.so' \
-    | xargs -r cp -L -t build/lib
+source shell-scripts/osg/compile.sh
 JOBS=4
 WALL=${WALL:-1800}
 source shell-scripts/network_lib.sh
