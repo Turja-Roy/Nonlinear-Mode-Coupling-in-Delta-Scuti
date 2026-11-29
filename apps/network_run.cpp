@@ -24,7 +24,12 @@
    Starting energies: every parent at |q| = --q0, every daughter r times
    below in energy, E_d(0) = r E_p(0), r = --daughter-ratio <= 1, so no
    daughter starts above a parent. Each parent's E_th (stab::threshold_energy,
-   lowest over its parametric pairs in the file) is logged beside its E(0). */
+   lowest over its parametric pairs in the file) is logged beside its E(0).
+   --init state.csv overrides these for the modes it lists (matched by id,
+   checked by omega): a run started from another's end state.
+
+   state.csv: the end state, q = A exp(-i w t_stop) (to_q). The q equation has
+   no explicit t, so a run from A(0) = q(t_stop) continues this one. */
 
 #include "amplitude.hpp"
 #include "csv.hpp"
@@ -44,7 +49,7 @@ using amp::Triplet;
 
 int main (int argc, char** argv) {
     CLI::App app{"Integrate an arbitrary network read from a plain-text file"};
-    std::string src, out = "out/network_run";
+    std::string src, out = "out/network_run", init;
     double q0 = 1e-6, ratio = 1e-3, t_end = 0.0, rtol = 1e-10, atol = 1e-300,
            e_max = 0.0, max_s = 0.0;
     int n_out = 4000;
@@ -55,6 +60,7 @@ int main (int argc, char** argv) {
     app.add_option("--daughter-ratio", ratio, "E_daughter(0) / E_parent(0), at most 1")
         ->check(CLI::Range(0.0, 1.0));
     app.add_option("--seed", seed, "nonzero: random initial phases from this seed");
+    app.add_option("--init", init, "state.csv of an earlier run: its modes start there; default none");
     app.add_option("--e-max", e_max, "stop once sum E crosses this [E_star]; 0 = never");
     app.add_option("--t-end", t_end, "integration length; default 20 / min|gamma|");
     app.add_option("--n-out", n_out);
@@ -95,9 +101,24 @@ int main (int argc, char** argv) {
     for (size_t i = 0; i < y0.size(); ++i) {
         const bool parent = md[i].gamma < 0.0;
         const double q = parent ? q0 : q0_d;
-        if (parent) std::printf("  parent %s: E_th %.3e, E(0) %.3e\n", md[i].name.c_str(), e_th[i], q * q);
         y0[i] = std::polar(q, (md[i].omega < 0.0 ? -1.0 : 1.0) * (seed ? phase(rng) : 0.0));
     }
+    if (!init.empty()) {   // after the draws, so the other modes keep the phases of a plain run
+        const csv::Table s = csv::read(init);
+        const auto& id = s.text("id");
+        const auto &w = s.numbers("omega"), &re = s.numbers("re"), &im = s.numbers("im");
+        for (size_t j=0 ; j<s.rows() ; j++) {
+            size_t i = 0;
+            while (i < md.size() && md[i].name != id[j]) i++;
+            if (i == md.size() || std::abs(md[i].omega - w[j]) > 1e-9 * std::abs(w[j]))
+                throw std::runtime_error("--init: mode " + id[j] + " of " + init + " is not in " + src);
+            y0[i] = {re[j], im[j]};
+        }
+        std::printf("  %zu of %zu modes from %s\n", s.rows(), md.size(), init.c_str());
+    }
+    for (size_t i=0 ; i<md.size() ; i++)
+        if (md[i].gamma < 0.0)
+            std::printf("  parent %s: E_th %.3e, E(0) %.3e\n", md[i].name.c_str(), e_th[i], std::norm(y0[i]));
     const auto clock0 = std::chrono::steady_clock::now();
     amp::Solution sol = net.integrate(y0, t_end, opt);
     // Stopped early by the energy cap (a solver failure or NaN is sol.failed instead).
@@ -130,6 +151,9 @@ int main (int argc, char** argv) {
         w.row(row);
     }
     std::printf("-> %s/energies.csv (t_end %.3e, %zu rows)\n", out.c_str(), t_end, sol.t.size());
+    csv::Writer st(std::filesystem::path(out) / "state.csv", {"id", "omega", "gamma", "re", "im"});
+    const State q_end = net.to_q(sol.t.back(), sol.y.back());
+    for (size_t i=0 ; i<md.size() ; i++) st.row(md[i].name, md[i].omega, md[i].gamma, q_end[i].real(), q_end[i].imag());
 
     /* Second-half averages. At a bounded state the parents' kappa-mechanism
        input equals what the damped modes dissipate, so D/P -> 1 is the check
