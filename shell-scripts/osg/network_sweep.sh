@@ -25,13 +25,14 @@ build_sets
 
 J=$PWD/$NET_DATA/$TAG/condor
 rm -rf "$J"; mkdir -p "$J"
+cp -r build/network_run build/lib "$J/"   # its own copy: a later compile does not touch queued jobs
 todo | while read -r d; do realpath "$d"; done > "$J/jobs.txt"
 if [[ ! -s $J/jobs.txt ]]; then shell-scripts/network_post.sh "$PWD" "$OUT/$TAG"; exit 0; fi
 cat > "$J/runs.sub" << EOF
 executable              = $PWD/shell-scripts/osg/network_job.sh
 arguments               = "$WALL $RUN_ARGS"
 initialdir              = \$(dir)
-transfer_input_files    = network.data, $PWD/build/network_run, $PWD/build/lib
+transfer_input_files    = network.data, $J/network_run, $J/lib
 should_transfer_files   = YES
 when_to_transfer_output = ON_EXIT
 output                  = condor.out

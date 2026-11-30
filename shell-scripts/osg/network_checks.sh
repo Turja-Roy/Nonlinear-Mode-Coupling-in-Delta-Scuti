@@ -13,7 +13,8 @@
 #
 # One 1-core job a run (shell-scripts/osg/network_job.sh), with its own copy of network_run and its libraries,
 # so a later compile does not touch queued jobs. A DAG: d12_from_d10 after d10_state, d10_rest after d10_half;
-# the final step plots every run and writes post.log. Networks: the ladder's run folders. Outputs:
+# the final step (`network_checks.sh post <repo> <folder>`, also used by runaway_checks.sh) plots every run of
+# the folder and writes its post.log. Networks: the ladder's run folders. Outputs:
 # out/networks/dsct_M2.0_T7696/checks/l0_n+1/<run>/. It refuses to start if that folder exists.
 
 set -euo pipefail
@@ -25,9 +26,10 @@ if [[ ${1:-} == post ]]; then   # the DAG's final step, on the access point: <re
         [[ $d == */condor ]] && continue
         [[ -f $d/summary.csv ]] || { echo "NO RUN $d"; continue; }
         echo "$(basename "$d"): $(grep -o '<E_parents>.*' "$d/log.txt" | tail -1)"
-        $PY scripts/network_plot.py --data "$d" --title "dsct_M2.0_T7696 checks/l0_n+1/$(basename "$d")" \
+        $PY scripts/network_plot.py --data "$d" --title "dsct_M2.0_T7696 checks/$(basename "$3")/$(basename "$d")" \
             >> "$d/log.txt" 2>&1 || echo "PLOT FAILED $d"
     done
+    [[ -d $3/d10_rest ]] || exit 0   # the --init check: these checks only
     $PY - "$3" << 'EOF' || echo "INIT CHECK FAILED"
 import sys, pandas as pd
 c = sys.argv[1]

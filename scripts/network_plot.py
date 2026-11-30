@@ -136,6 +136,8 @@ def power(bx, cx, df, t, names, par, dau, modes, lab) -> None:
     lin = np.all((R[np.isfinite(R)] > 0.5) & (R[np.isfinite(R)] < 2.0))
     cx.set(yscale="linear" if lin else "log", xlabel="Time [s]",
            ylabel=r"$\langle D \rangle_T / \langle P \rangle_T$")
+    if not lin:   # log ticks overflow past ~1e250, reached while the parents have collapsed
+        cx.set_ylim(top=min(cx.get_ylim()[1], 1e200))
     cx.set_title(rf"moving averages over $T$ = {T:.3g} s; at $t_{{\rm stop}}$: {R[-1]:.4g}", fontsize=9)
 
 
