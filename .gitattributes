@@ -1,0 +1,8 @@
+third_party/** linguist-vendored
+
+*.mod linguist-detectable=false
+*.dat linguist-detectable=false
+
+data/** linguist-detectable=false
+models/** linguist-detectable=false
+out/** linguist-detectable=false
