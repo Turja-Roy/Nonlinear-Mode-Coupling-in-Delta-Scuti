@@ -30,3 +30,9 @@ log.txt
 # C++ build
 build/
 compile_commands.json
+
+# HTCondor: job folders (network_run, its libraries, DAG logs), job stdout/stderr, DAG post-step logs
+condor/
+condor.out
+condor.err
+post.log
