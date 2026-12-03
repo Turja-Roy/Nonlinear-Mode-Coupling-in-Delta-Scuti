@@ -36,3 +36,4 @@ condor/
 condor.out
 condor.err
 post.log
+logs/
