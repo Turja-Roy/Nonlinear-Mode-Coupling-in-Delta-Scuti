@@ -7,6 +7,8 @@
 # E_eq, --only-eeq), 2p (the NPAIRS best-coupled pairs of parents; PARENTS="2,-2 1,7" names one pair),
 # 2p_sum (each SUM_PARENTS x with its sum-triplet partner, --sum-partner; runs go to ladder_2p).
 # ONE_PARENT=l,n: the 1p and 1p_eq sets of that parent only; default every driven l <= PARENT_LMAX mode.
+# 1p_gd (mixed pair and granddaughters, --granddaughters; runs go to ladder_1p), forest (--forest, run by forest_run).
+# ONE_PARENT may list several, "l,n l,n ...": each its own ladder (--each-parent --only), 1p_gd included.
 # PARENT_LMAX: largest parent l, default 2. NMAX: largest daughter count. LIST_DIRECT=1: rank x + y -> c
 # into out/direct_candidates_<model>.txt. Default model: config.sh's MODELS[1], dsct_M2.0_T7696, or the
 # Slurm array index.
@@ -73,20 +75,25 @@ build_sets() {   # the sets of SETS, built and placed
     [[ -n ${PARENTS:-} ]] && two=$(printf -- '--parent %s ' $PARENTS)
     local one=--each-parent
     [[ -n ${ONE_PARENT:-} ]] && one="--parent $ONE_PARENT"
+    [[ ${ONE_PARENT:-} == *" "* ]] && one="--each-parent $(printf -- '--only %s ' $ONE_PARENT)"
     want 1p && build ladder_1p $one
     want 1p_eq && build ladder_1p_eq $one --only-eeq
     want 2p && build ladder_2p $two
     want 2p_sum && build ladder_2p_sum $(printf -- '--sum-partner %s ' $SUM_PARENTS)
+    want 1p_gd && build ladder_1p_gd $one --granddaughters
+    want forest && build ladder_forest --forest
     want 1p && place ladder_1p ladder_1p
     want 1p_eq && place ladder_1p_eq ladder_1p
     want 2p && place ladder_2p ladder_2p
     want 2p_sum && place ladder_2p_sum ladder_2p
+    want 1p_gd && place ladder_1p_gd ladder_1p
+    want forest && place ladder_forest ladder_forest
     return 0
 }
 rundir() {   # network file -> its run folder
     local grp p
     grp=$(basename "$(dirname "$(dirname "$1")")"); p=$(basename "$(dirname "$1")")
-    case $grp in ladder_1p_eq) grp=ladder_1p ;; ladder_2p_sum) grp=ladder_2p ;; esac
+    case $grp in ladder_1p_eq) grp=ladder_1p ;; ladder_2p_sum) grp=ladder_2p ;; ladder_1p_gd) grp=ladder_1p ;; esac
     echo "$OUT/$TAG/$grp/$p/$(basename "$1" .data)"
 }
 todo() {   # every network of SETS not yet run with this network: its run folder emptied, network.data in it,

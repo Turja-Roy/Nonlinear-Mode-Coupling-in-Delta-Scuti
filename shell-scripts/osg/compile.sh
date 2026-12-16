@@ -7,7 +7,7 @@ export SUNDIALS_DIR=$S/sundials HDF5_DIR=$S/mesasdk PATH=$S/gsl/bin:$PATH \
     PKG_CONFIG_PATH=$S/gsl/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 setup_python
 mkdir -p build
-flock build/.compile.lock ./compile.sh -j 4 network_build network_run
+flock build/.compile.lock ./compile.sh -j 4 network_build network_run forest_run
 ! ldd build/network_run | grep 'not found' || exit 1
 rm -rf build/lib; mkdir build/lib
 ldd build/network_run | awk '$3 ~ /^\// {print $3}' | grep -vE '/(libc|libm|libpthread|libdl|librt|ld-linux[^/]*)\.so' \
