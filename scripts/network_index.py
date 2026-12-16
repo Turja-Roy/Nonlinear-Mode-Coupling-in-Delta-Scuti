@@ -41,6 +41,9 @@ def lname(l: int, n: int) -> str:
 
 
 def rule(head: str, n_par: int, rc: bool) -> str:
+    if "granddaughters" in head:
+        return ("the parent's mixed pair (one daughter damped, the other driven) of largest gamma sum first, then the"
+                " driven daughter's damped pairs ranked by E_th, lowest first")
     if "alternating" in head:
         r = ("pairs ranked by E_th and direct triplets (harmonic, sum) by E_eq, lowest first, taken one from each in"
              " turn, a pair first; each parent's first own triplet (a pair it heads, or its harmonic) ahead of the rest")

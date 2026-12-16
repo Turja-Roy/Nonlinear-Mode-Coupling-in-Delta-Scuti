@@ -30,6 +30,12 @@
    A difference triplet, c at |omega_x - omega_y|, needs the two parents at opposite signs, which
    signing by generation cannot give.
 
+   --only l,n (repeatable): --each-parent for these parents only.
+   --granddaughters: per parent p, its mixed pair p -> b + c (b damped, c driven, gamma_p + gamma_b + gamma_c > 0)
+   of largest gamma sum, then c's damped pairs by E_th; gen 0 p, 1 b and c, 2 c's daughters.
+   --forest: every triplet among l <= 4, -30 <= n_pg <= 20 (--forest-l-max, --forest-n-min, --forest-n-max),
+   gen 0 driven, 1 damped, no generation filter, into <out>/l4_n-30_n+20/; run by forest_run.
+
    --list-direct: every x + y -> c with x, y driven (l <= --parent-l-max), c damped and |Delta| < cut,
    ranked by E_eq, then by mu, with each parent's damped pairs and how many have an E_eq. No network.
 
@@ -133,7 +139,7 @@ std::string triplet_line (const ModeMap& efs, const stab::KappaCache& kap, const
                           const RadialTriplet& t) {
     const double k = kappa_of(kap, t);
     char buf[200];
-    if (parents.count(t.sum_mode)) {
+    if (parents.count(t.sum_mode) || efs.at(t.sum_mode).gamma < 0.0) {
         const Eigenfunction &a = efs.at(t.sum_mode), &b = efs.at(t.pair[0]), &c = efs.at(t.pair[1]);
         std::snprintf(buf, sizeof buf, "#   pair      (%d,%+d) -> (%d,%+d) + (%d,%+d)   %+.3e  %+.3e  %+.3e  %.3e  %.3e  %+.3e\n",
                       t.sum_mode.first, t.sum_mode.second, t.pair[0].first, t.pair[0].second,
@@ -152,11 +158,12 @@ std::string triplet_line (const ModeMap& efs, const stab::KappaCache& kap, const
 // One row per mode, omega a magnitude: network_run signs it by generation.
 void write_network (const std::filesystem::path& p, const std::string& header, const Step& s,
                     const std::vector<RadialTriplet>& net, const std::vector<Key>& by_id,
-                    const std::set<Key>& parents, const ModeMap& efs, const stab::KappaCache& kap) {
+                    const std::set<Key>& parents, const ModeMap& efs, const stab::KappaCache& kap,
+                    const std::set<Key>& grand = {}) {
     std::map<Key, int> id;
     for (size_t i=0 ; i<by_id.size() ; i++) id[by_id[i]] = int(i);
     // Delta as network_run has it, the signed sum: a direct triplet's sum slot is the + mode
-    auto sign = [&](const RadialTriplet& t) { return parents.count(t.sum_mode) ? 1.0 : -1.0; };
+    auto sign = [&](const RadialTriplet& t) { return parents.count(t.sum_mode) || grand.count(t.sum_mode) ? 1.0 : -1.0; };
     std::map<Key, std::set<Key>> under;
     for (const auto& t : s.chosen)
         if (parents.count(t.sum_mode)) for (Key d : t.pair) under[d].insert(t.sum_mode);
@@ -178,7 +185,7 @@ void write_network (const std::filesystem::path& p, const std::string& header, c
     for (size_t i=0 ; i<by_id.size() ; i++) {
         const Eigenfunction& e = efs.at(by_id[i]);
         std::snprintf(buf, sizeof buf, "%5zu %5d %10.1f %9.1f %9.1f %21.10e %17.5e\n",
-                      i, parents.count(by_id[i]) ? 0 : 1, double(e.n_pg), double(e.l), 0.0,
+                      i, parents.count(by_id[i]) ? 0 : grand.count(by_id[i]) ? 2 : 1, double(e.n_pg), double(e.l), 0.0,
                       e.omega, e.gamma);
         f << buf;
     }
@@ -204,6 +211,9 @@ int main (int argc, char** argv) {
     double cut_dimless = DETUNING_CUT_DIMLESS, closure_dimless = -1.0, min_gamma_ratio = 0.0;
     int l_max = 40, jobs = 4, parent_l_max = 2, n_self = 0, n_pairs = 0, n_max = 24;
     bool closure = true, each_parent = false, only_eeq = false, list_direct = false;
+    std::vector<std::string> only_s;
+    bool gd = false, forest = false;
+    int forest_l = 4, forest_n_min = -30, forest_n_max = 20;
     app.add_option("--model", model);
     app.add_option("--detail-dir", detail_dir);
     app.add_option("--inlist", inlist);
@@ -211,6 +221,12 @@ int main (int argc, char** argv) {
     app.add_option("--gamma", gamma_mode)->check(CLI::IsMember({"rad", "tot"}));
     app.add_option("--parent", parent_s, "l,n of a parent; one or two");
     app.add_flag("--each-parent", each_parent, "one ladder per driven l <= --parent-l-max mode");
+    app.add_option("--only", only_s, "l,n: --each-parent for these only; repeatable");
+    app.add_flag("--granddaughters", gd, "mixed pair (b damped, c driven) first, then c's damped pairs");
+    app.add_flag("--forest", forest, "every triplet among l <= 4, -30 <= n_pg <= 20");
+    app.add_option("--forest-l-max", forest_l);
+    app.add_option("--forest-n-min", forest_n_min);
+    app.add_option("--forest-n-max", forest_n_max);
     app.add_option("--pairs", n_pairs, "ladders for k pairs of parents, each held alone, lowest E_th or E_eq of a triplet coupling them first");
     app.add_option("--sum-partner", partner_s, "l,n: a ladder of it with the held parent of its lowest-E_eq sum triplet; repeatable");
     app.add_option("--parent-l-max", parent_l_max, "largest l of a parent for --each-parent, --pairs, --list-direct");
@@ -228,8 +244,8 @@ int main (int argc, char** argv) {
     app.add_option("-j,--jobs", jobs);
     app.add_option("--out", out, "directory");
     CLI11_PARSE(app, argc, argv);
-    if (parent_s.size() > 2 || (parent_s.empty() && !each_parent && !n_pairs && !list_direct && partner_s.empty())) {
-        std::fprintf(stderr, "one or two --parent, or --each-parent, --pairs, --sum-partner, --list-direct\n");
+    if (parent_s.size() > 2 || (parent_s.empty() && !each_parent && !n_pairs && !list_direct && partner_s.empty() && !forest)) {
+        std::fprintf(stderr, "one or two --parent, or --each-parent, --pairs, --sum-partner, --list-direct, --forest\n");
         return 1;
     }
 
@@ -261,6 +277,35 @@ int main (int argc, char** argv) {
         driven.insert(k);
     }
 
+    if (forest) {
+        ModeMap sub;
+        for (const auto& [k, e] : efs)
+            if (k.first <= forest_l && k.second >= forest_n_min && k.second <= forest_n_max) sub.emplace(k, e);
+        auto net = enumerate_triplets(sub, cut, forest_l);
+        net.erase(std::remove_if(net.begin(), net.end(), [](const RadialTriplet& t) {   // x -> x + y, y below the cut
+            return t.sum_mode == t.pair[0] || t.sum_mode == t.pair[1]; }), net.end());
+        stab::kappa_m000(keys_of(net), efs, cache, kap, jobs);
+        net.erase(std::remove_if(net.begin(), net.end(), [&](const RadialTriplet& t) { return kappa_of(kap, t) == 0.0; }),
+                  net.end());
+        Step s;
+        std::set<Key> parents;
+        std::vector<Key> by_id;
+        for (const auto& [k, e] : sub)
+            if (e.gamma < 0.0) { parents.insert(k); by_id.push_back(k); } else s.daughters.push_back(k);
+        by_id.insert(by_id.end(), s.daughters.begin(), s.daughters.end());
+        char dir[64], name[32], header[400];
+        std::snprintf(dir, sizeof dir, "l%d_n%+d_n%+d", forest_l, forest_n_min, forest_n_max);
+        std::snprintf(name, sizeof name, "d%zu.data", s.daughters.size());
+        std::snprintf(header, sizeof header, "# network_build %s  pool %zu  gamma_%s  daughters %zu  cut %g  closure off"
+                      "  forest l <= %d, %d <= n_pg <= %d, every triplet with kappa != 0\n", model.c_str(), efs.size(),
+                      gamma_mode.c_str(), s.daughters.size(), cut_dimless, forest_l, forest_n_min, forest_n_max);
+        std::filesystem::create_directories(std::filesystem::path(out) / dir);
+        write_network(std::filesystem::path(out) / dir / name, header, s, net, by_id, parents, efs, kap);
+        std::printf("forest: %zu modes (%zu driven), %zu triplets -> %s/%s/%s\n", sub.size(), parents.size(),
+                    net.size(), out.c_str(), dir, name);
+        return 0;
+    }
+
     // Parent-headed pairs, both daughters damped.
     std::vector<RadialTriplet> pairs;
     for (const auto& t : enumerate_triplets(efs, cut, l_max, &driven)) {
@@ -284,6 +329,16 @@ int main (int argc, char** argv) {
     };
     nonzero(pairs);
     nonzero(direct);
+    // --granddaughters: parent-headed pairs with one daughter damped, one driven, gamma_p + gamma_b + gamma_c > 0.
+    std::vector<RadialTriplet> mixed;
+    if (gd) {
+        for (const auto& t : enumerate_triplets(efs, cut, l_max, &driven))
+            if (std::min(efs.at(t.pair[0]).gamma, efs.at(t.pair[1]).gamma) < 0.0
+                && std::max(efs.at(t.pair[0]).gamma, efs.at(t.pair[1]).gamma) > 0.0 && has_eeq(efs, t))
+                mixed.push_back(t);
+        stab::kappa_m000(keys_of(mixed), efs, cache, kap, jobs);
+        nonzero(mixed);
+    }
     std::printf("%zu modes, %zu driven, %zu pairs, %zu direct triplets at cut %.3g c/d\n",
                 efs.size(), driven.size(), pairs.size(), direct.size(), cut / CD);
 
@@ -424,6 +479,12 @@ int main (int argc, char** argv) {
         for (const auto& s : parent_s) sets.back().push_back(parse_key(s));
     }
     if (each_parent) for (Key k : driven) if (k.first <= parent_l_max) sets.push_back({k});
+    if (!only_s.empty()) {
+        std::set<Key> only;
+        for (const auto& s : only_s) only.insert(parse_key(s));
+        sets.erase(std::remove_if(sets.begin(), sets.end(), [&](const std::vector<Key>& ps) {
+            return ps.size() == 1 && !only.count(ps[0]); }), sets.end());
+    }
     if (n_pairs > 0) {
         std::vector<std::tuple<double, Key, Key>> coupled;
         for (Key a : driven)
@@ -462,7 +523,32 @@ int main (int argc, char** argv) {
         const std::set<Key> parents(ps_v.begin(), ps_v.end());
         std::string dir = name_of(ps_v[0]);
         if (ps_v.size() == 2) dir += "_" + name_of(ps_v[1]);
-        const auto steps = ladder(candidates(parents, only_eeq), parents, n_max);
+        std::vector<RadialTriplet> ranked;
+        std::set<Key> grand;
+        if (gd) {
+            const RadialTriplet* m = nullptr;
+            auto gsum = [&](const RadialTriplet& t) {
+                return efs.at(t.sum_mode).gamma + efs.at(t.pair[0]).gamma + efs.at(t.pair[1]).gamma; };
+            for (const auto& t : mixed) if (parents.count(t.sum_mode) && (!m || gsum(t) > gsum(*m))) m = &t;
+            if (ps_v.size() != 1 || !m) {
+                std::printf("  %-22s no mixed pair, nothing written\n", dir.c_str());
+                continue;
+            }
+            const Key b = efs.at(m->pair[0]).gamma > 0.0 ? m->pair[0] : m->pair[1], c = m->pair[0] == b ? m->pair[1] : m->pair[0];
+            const std::set<Key> cs = {c};
+            std::vector<RadialTriplet> gp;
+            for (const auto& t : enumerate_triplets(efs, cut, l_max, &cs))
+                if (efs.at(t.pair[0]).gamma > 0.0 && efs.at(t.pair[1]).gamma > 0.0 && t.pair[0] != b && t.pair[1] != b)
+                    gp.push_back(t);
+            stab::kappa_m000(keys_of(gp), efs, cache, kap, jobs);
+            nonzero(gp);
+            std::stable_sort(gp.begin(), gp.end(), [&](const RadialTriplet& x, const RadialTriplet& y) {
+                return e_th(efs, x, kappa_of(kap, x)) < e_th(efs, y, kappa_of(kap, y)); });
+            ranked = {*m};
+            ranked.insert(ranked.end(), gp.begin(), gp.end());
+            for (const auto& t : gp) for (Key d : t.pair) grand.insert(d);
+        }
+        const auto steps = ladder(gd ? ranked : candidates(parents, only_eeq), parents, n_max);
         if (steps.empty()) {
             std::printf("  %-22s no candidate triplet within the cut, nothing written\n", dir.c_str());
             continue;
@@ -489,9 +575,9 @@ int main (int argc, char** argv) {
                 for (const auto& t : s.chosen)                // a closure cut below the cut
                     if (!in.count(keys_of({t})[0])) net.push_back(t);
             }
-            auto gen = [&](Key k) { return parents.count(k) ? 0 : 1; };
+            auto gen = [&](Key k) { return parents.count(k) ? 0 : grand.count(k) ? 2 : 1; };
             const auto off = std::remove_if(net.begin(), net.end(), [&](const RadialTriplet& t) {
-                return gen(t.pair[0]) != gen(t.pair[1]) || gen(t.sum_mode) == gen(t.pair[0]); });
+                return gen(t.pair[0]) % 2 != gen(t.pair[1]) % 2 || gen(t.sum_mode) % 2 == gen(t.pair[0]) % 2; });
             const long n_off = long(net.end() - off);
             net.erase(off, net.end());
             stab::kappa_m000(keys_of(net), efs, cache, kap, jobs);
@@ -508,7 +594,15 @@ int main (int argc, char** argv) {
                           model.c_str(), efs.size(), gamma_mode.c_str(), s.daughters.size(), cut_dimless,
                           closure ? std::to_string(closure_cut / wdyn).c_str() : "off", int(only_eeq),
                           min_gamma_ratio, n_self);
-            write_network(std::filesystem::path(out) / dir / name, header, s, net, by_id, parents, efs, kap);
+            if (gd)
+                std::snprintf(header, sizeof header,
+                              "# network_build %s  pool %zu  gamma_%s  daughters %zu  cut %g  closure %s  granddaughters, mixed"
+                              " pair of largest gamma sum, then c's pairs by E_th  only_eeq %d  min_gamma_ratio %g"
+                              "  self_coupled %d\n",
+                              model.c_str(), efs.size(), gamma_mode.c_str(), s.daughters.size(), cut_dimless,
+                              closure ? std::to_string(closure_cut / wdyn).c_str() : "off", int(only_eeq),
+                              min_gamma_ratio, n_self);
+            write_network(std::filesystem::path(out) / dir / name, header, s, net, by_id, parents, efs, kap, grand);
             std::printf("  %-22s %-9s %3zu selecting, %4zu triplets (%ld off-generation dropped)\n",
                         dir.c_str(), name, s.chosen.size(), net.size(), n_off);
         }
