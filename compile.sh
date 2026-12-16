@@ -129,9 +129,9 @@ CXXFLAGS=${CXXFLAGS:--O2}   # -march=native is opt-in: see the note in --help
 FLAGS="-std=c++17 $CXXFLAGS -Wall -Wextra $OMP $INC"
 LIBS="$SUN_L $GSL_L $HDF5_L $OMP -lm"
 
-LIB_SRC=(numeric angular model kappa triplets amplitude stability csv)
-APPS=(three_mode_search channels four_mode_search mixed_network make_inlists mw25 network_run network_build slow_amplitude damping)
-TESTS=(numeric kappa amplitude)
+LIB_SRC=(numeric angular model kappa triplets amplitude amplitude_forest stability csv)
+APPS=(three_mode_search channels four_mode_search mixed_network make_inlists mw25 network_run forest_run network_build slow_amplitude damping)
+TESTS=(numeric kappa amplitude forest)
 
 # Objects are checked against their source and the newest header: a header
 # edit (a struct gaining a field) otherwise leaves objects built against the
