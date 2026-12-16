@@ -16,7 +16,9 @@
    nu_dyn. That is a scaling assumption, not a derivation: the true band is
    omega_c/2 over the direct daughter frequencies, known only after
    three_mode_search has enumerated triplets. Re-run with --daughter-band once
-   they are, and diff the n_pg windows. */
+   they are, and diff the n_pg windows.
+
+   --extend: only the pool extension, into gyre/ext/ (Plans/strong-daughters-forest.md 1.1). */
 
 #include "model.hpp"
 #include "numeric.hpp"
@@ -42,6 +44,9 @@ constexpr double REF_SCAN_LO = 0.8;          // c/d, bottom of the 'core' INVERS
 constexpr double REF_SPLIT = 25.0;           // c/d, INVERSE -> LINEAR handover
 constexpr double REF_SCAN_HI = 95.0;         // c/d, top of the 'core' LINEAR scan
 constexpr int CORE_N_PG = 20;                // |n_pg| for the parent / direct-daughter families
+constexpr double REF_EXT_HI = 32.3;          // c/d, extension top: fastest l <= 2 parent - band floor
+constexpr int FOREST_L_MAX = 4, FOREST_N_PG = 30;
+constexpr int EXT_CHUNK = 100;               // g modes per extension inlist (one job)
 
 std::string sfmt(const char* f, ...) {
     va_list ap;
@@ -120,8 +125,8 @@ int main(int argc, char** argv) {
     CLI::App app{"Generate a model's six GYRE inlists from its MESA .GYRE profile"};
     std::string model_dir, profile;
     std::vector<double> band_arg;
-    int l_max_core = 6, l_max_pass1 = 15, l_max_pass2 = 25;
-    bool force = false;
+    int l_max_core = 6, l_max_pass1 = 15, l_max_pass2 = 25, l_max_ext = 40;
+    bool force = false, extend = false;
     app.add_option("model_dir", model_dir)->required();
     app.add_option("--profile", profile, "basename of the .GYRE file under mesa/LOGS/")
         ->required();
@@ -131,6 +136,8 @@ int main(int argc, char** argv) {
     app.add_option("--l-max-core", l_max_core);
     app.add_option("--l-max-pass1", l_max_pass1);
     app.add_option("--l-max-pass2", l_max_pass2);
+    app.add_flag("--extend", extend, "only the mode-pool extension, into gyre/ext/");
+    app.add_option("--l-max-ext", l_max_ext, "largest l of the extension, default 40");
     app.add_flag("--force", force, "overwrite existing inlists");
     CLI11_PARSE(app, argc, argv);
 
@@ -201,6 +208,67 @@ int main(int argc, char** argv) {
         "id,l,m,n_pg,n_p,n_g,omega,freq,E_norm,Delta_p,Delta_g,M_star,R_star,L_star";
     const std::string nad_items =
         "id,l,m,n_pg,n_p,n_g,omega,freq,E_norm,M_star,R_star,L_star";
+
+    /* ------------------------------------------------- pool extension
+       Windows overlap the existing ones by one n, so no gap. Top chunk runs to
+       n_pg = +CORE_N_PG: only its scan binds, f and p modes come too. */
+    if (extend) {
+        const double ext_hi = REF_EXT_HI * scale;
+        struct Chunk { int l, deep, shallow; double lo, hi; bool top; };   // |n_pg|, scan [c/d]
+        std::vector<Chunk> chunks;
+        auto f_of = [&](int l, int n) { return m.K * std::sqrt(double(l) * (l + 1)) / n; };
+        auto add = [&](int l, int deep, int shallow, bool top) {
+            const int k = (deep - shallow) / EXT_CHUNK + 1, size = (deep - shallow + k) / k;
+            for (int d=deep ; d>=shallow ; d-=size) {
+                const int s = std::max(shallow, d - size + 1);
+                const bool t = top && s == shallow;
+                chunks.push_back({l, d, s, 0.88 * f_of(l, d), 1.16 * (t ? ext_hi : f_of(l, s)), t});
+            }
+        };
+        const auto wg = gnet_windows(m.K, band_lo, band_hi, 2, l_max_pass2, l_max_core, 21);
+        for (int l=1 ; l<=FOREST_L_MAX ; l++) {
+            const int deep = wg.count(l) ? -wg.at(l).first : CORE_N_PG;
+            if (deep < FOREST_N_PG) add(l, FOREST_N_PG, deep, false);
+        }
+        for (int l=l_max_core+1 ; l<=l_max_ext ; l++) {
+            const double Lam = std::sqrt(double(l) * (l + 1));
+            const int deep = l <= l_max_pass2 ? -wg.at(l).second : int(std::floor(m.K * Lam / band_lo));
+            add(l, deep, std::max(1, int(std::ceil(m.K * Lam / (1.16 * ext_hi)))), true);
+        }
+
+        std::filesystem::create_directories(gyre / "ext");
+        long total = 0;
+        for (const Chunk& c : chunks) {
+            const std::string name = sfmt("l%02d_n%03d", c.l, c.deep);
+            // ~14 points per g-mode period spacing
+            const int n_freq = std::max(1000, int(std::ceil(
+                14.0 * m.K * std::sqrt(double(c.l) * (c.l + 1)) * (1.0 / c.lo - 1.0 / c.hi))));
+            const std::string body = model_blk
+                + mode_block(c.l, -c.deep, c.top ? CORE_N_PG : -c.shallow, "ext");
+            const std::string scan = sfmt(
+                "\n&scan\n  grid_type = 'INVERSE'\n  freq_min = %.3f\n  freq_max = %.3f\n"
+                "  n_freq = %d\n  freq_units = 'CYC_PER_DAY'\n  tag_list = 'ext'\n/\n"
+                "\n&grid\n  w_osc = 15\n  w_exp = 2\n  w_ctr = 10\n  tag_list = 'ext'\n/\n",
+                c.lo, c.hi, n_freq);
+            write(gyre / "ext" / ("gyre_ad_ext_" + name + ".in"),
+                  hdr + "&constants\n/\n" + body + osc("") + "\n&rot\n/\n"
+                  + "\n&num\n  diff_scheme = 'COLLOC_GL4'\n/\n" + scan
+                  + sfmt("\n&ad_output\n  summary_file = 'summary_ad_ext_%s.h5'\n"
+                         "  detail_template = 'detail_wide/detail.l%%l.n%%n.h5'\n"
+                         "  summary_item_list = '%s'\n  detail_item_list = '%s'\n"
+                         "  freq_units = 'CYC_PER_DAY'\n/\n\n&nad_output\n/\n",
+                         name.c_str(), sum_items.c_str(), det_items.c_str()), force);
+            write(gyre / "ext" / ("gyre_nad_ext_" + name + ".in"),
+                  hdr + "&constants\n/\n" + body + osc("  nonadiabatic = .TRUE.\n") + "\n&rot\n/\n"
+                  + "\n&num\n  diff_scheme = 'MAGNUS_GL2'\n  nad_search = 'AD'\n/\n" + scan + "\n&ad_output\n/\n"
+                  + sfmt("\n&nad_output\n  summary_file = 'summary_nad_ext_%s.h5'\n"
+                         "  summary_item_list = '%s'\n  freq_units = 'CYC_PER_DAY'\n/\n",
+                         name.c_str(), nad_items.c_str()), force);
+            total += c.deep - c.shallow + 1;
+        }
+        std::printf("  extension: %zu chunks, %ld g modes\n", chunks.size(), total);
+        return 0;
+    }
 
     /* ------------------------------------------------------- narrow run */
     std::string narrow_modes;

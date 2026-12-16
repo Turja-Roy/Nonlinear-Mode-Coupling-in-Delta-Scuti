@@ -199,10 +199,10 @@ int main (int argc, char** argv) {
     std::string model = "models/dsct_M2.0", detail_dir = "detail_wide";
     std::string inlist = "gyre_ad_wide.in", gamma_mode = "tot";
     std::string out = "data/network", cache = "out/four_mode_dsct_M2.0.kappa_cache.tsv";
-    std::vector<std::string> nad = {"summary_nad_wide.h5", "summary_nad_wide_hi.h5"};
+    std::vector<std::string> nad = {"summary_nad_wide.h5", "summary_nad_wide_hi.h5", "summary_nad_ext.h5"};
     std::vector<std::string> parent_s, partner_s;
     double cut_dimless = DETUNING_CUT_DIMLESS, closure_dimless = -1.0, min_gamma_ratio = 0.0;
-    int l_max = 25, jobs = 4, parent_l_max = 2, n_self = 0, n_pairs = 0, n_max = 24;
+    int l_max = 40, jobs = 4, parent_l_max = 2, n_self = 0, n_pairs = 0, n_max = 24;
     bool closure = true, each_parent = false, only_eeq = false, list_direct = false;
     app.add_option("--model", model);
     app.add_option("--detail-dir", detail_dir);
@@ -502,10 +502,10 @@ int main (int argc, char** argv) {
             char name[32], header[400];
             std::snprintf(name, sizeof name, "d%zu.data", s.daughters.size());
             std::snprintf(header, sizeof header,
-                          "# network_build %s  gamma_%s  daughters %zu  cut %g  closure %s  ranking alternating, pairs"
+                          "# network_build %s  pool %zu  gamma_%s  daughters %zu  cut %g  closure %s  ranking alternating, pairs"
                           " by E_th, direct by E_eq, each parent's own first  only_eeq %d  min_gamma_ratio %g"
                           "  self_coupled %d\n",
-                          model.c_str(), gamma_mode.c_str(), s.daughters.size(), cut_dimless,
+                          model.c_str(), efs.size(), gamma_mode.c_str(), s.daughters.size(), cut_dimless,
                           closure ? std::to_string(closure_cut / wdyn).c_str() : "off", int(only_eeq),
                           min_gamma_ratio, n_self);
             write_network(std::filesystem::path(out) / dir / name, header, s, net, by_id, parents, efs, kap);
