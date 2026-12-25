@@ -47,6 +47,9 @@ constexpr int CORE_N_PG = 20;                // |n_pg| for the parent / direct-d
 constexpr double REF_EXT_HI = 32.3;          // c/d, extension top: fastest l <= 2 parent - band floor
 constexpr int FOREST_L_MAX = 4, FOREST_N_PG = 30;
 constexpr int EXT_CHUNK = 100;               // g modes per extension inlist (one job)
+constexpr double REF_EXT_FINE = 7.6;         // c/d, bottom of the top chunks' fine LINEAR scan
+constexpr int EXT_N_FINE = 20000;            // its points: close pairs above ~10 c/d (1000 lost 2-4 modes an l)
+constexpr int EXT_N_MARGIN = 5;              // nonadiabatic n_pg limits wider by this: its n_pg can differ by a few
 
 std::string sfmt(const char* f, ...) {
     va_list ap;
@@ -211,7 +214,9 @@ int main(int argc, char** argv) {
 
     /* ------------------------------------------------- pool extension
        Windows overlap the existing ones by one n, so no gap. Top chunk runs to
-       n_pg = +CORE_N_PG: only its scan binds, f and p modes come too. */
+       n_pg = +CORE_N_PG: only its scan binds, f and p modes come too.
+       Two modes of one l can share n_pg (l >= 14), so detail files are named by
+       chunk and GYRE's id; gyre_ext_post.sh names them by (l, n_pg). */
     if (extend) {
         const double ext_hi = REF_EXT_HI * scale;
         struct Chunk { int l, deep, shallow; double lo, hi; bool top; };   // |n_pg|, scan [c/d]
@@ -243,23 +248,29 @@ int main(int argc, char** argv) {
             // ~14 points per g-mode period spacing
             const int n_freq = std::max(1000, int(std::ceil(
                 14.0 * m.K * std::sqrt(double(c.l) * (c.l + 1)) * (1.0 / c.lo - 1.0 / c.hi))));
-            const std::string body = model_blk
-                + mode_block(c.l, -c.deep, c.top ? CORE_N_PG : -c.shallow, "ext");
-            const std::string scan = sfmt(
+            const int n_hi = c.top ? CORE_N_PG : -c.shallow;
+            const std::string body = model_blk + mode_block(c.l, -c.deep, n_hi, "ext");
+            const std::string body_nad = model_blk
+                + mode_block(c.l, -c.deep - EXT_N_MARGIN, n_hi + EXT_N_MARGIN, "ext");
+            std::string scan = sfmt(
                 "\n&scan\n  grid_type = 'INVERSE'\n  freq_min = %.3f\n  freq_max = %.3f\n"
                 "  n_freq = %d\n  freq_units = 'CYC_PER_DAY'\n  tag_list = 'ext'\n/\n"
                 "\n&grid\n  w_osc = 15\n  w_exp = 2\n  w_ctr = 10\n  tag_list = 'ext'\n/\n",
                 c.lo, c.hi, n_freq);
+            if (c.top) scan += sfmt(
+                "\n&scan\n  grid_type = 'LINEAR'\n  freq_min = %.3f\n  freq_max = %.3f\n"
+                "  n_freq = %d\n  freq_units = 'CYC_PER_DAY'\n  tag_list = 'ext'\n/\n",
+                REF_EXT_FINE * scale, c.hi, EXT_N_FINE);
             write(gyre / "ext" / ("gyre_ad_ext_" + name + ".in"),
                   hdr + "&constants\n/\n" + body + osc("") + "\n&rot\n/\n"
                   + "\n&num\n  diff_scheme = 'COLLOC_GL4'\n/\n" + scan
                   + sfmt("\n&ad_output\n  summary_file = 'summary_ad_ext_%s.h5'\n"
-                         "  detail_template = 'detail_wide/detail.l%%l.n%%n.h5'\n"
+                         "  detail_template = 'detail_wide/ext_%s.id%%id.h5'\n"
                          "  summary_item_list = '%s'\n  detail_item_list = '%s'\n"
                          "  freq_units = 'CYC_PER_DAY'\n/\n\n&nad_output\n/\n",
-                         name.c_str(), sum_items.c_str(), det_items.c_str()), force);
+                         name.c_str(), name.c_str(), sum_items.c_str(), det_items.c_str()), force);
             write(gyre / "ext" / ("gyre_nad_ext_" + name + ".in"),
-                  hdr + "&constants\n/\n" + body + osc("  nonadiabatic = .TRUE.\n") + "\n&rot\n/\n"
+                  hdr + "&constants\n/\n" + body_nad + osc("  nonadiabatic = .TRUE.\n") + "\n&rot\n/\n"
                   + "\n&num\n  diff_scheme = 'MAGNUS_GL2'\n  nad_search = 'AD'\n/\n" + scan + "\n&ad_output\n/\n"
                   + sfmt("\n&nad_output\n  summary_file = 'summary_nad_ext_%s.h5'\n"
                          "  summary_item_list = '%s'\n  freq_units = 'CYC_PER_DAY'\n/\n",
