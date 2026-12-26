@@ -8,6 +8,8 @@ Reads <data>/energies.csv (t, E_<id>...). A handful of modes get their own
 colour and a legend entry; more than that get thin grey lines with no
 per-mode legend, the same trick mw25_plot.py's Figure 2 uses for its N
 daughters -- a legend with 101 entries is not readable anyway.
+A forest (more parents than colours): thin parent lines coloured by l, one
+legend entry per l, and the number of parents in the title.
 
 Dashed lines: each parent's lowest E_th over the selecting pairs in the
 network file's header, and that pair's E_eq when gamma_p + gamma_b + gamma_c > 0,
@@ -101,6 +103,15 @@ def run_balance(d: pathlib.Path) -> float:
     return float(balance(df["t"].to_numpy(), P, D)[1][-1])
 
 
+def parent_style(par, modes, lab):
+    """(is it a forest, colour of each parent, its legend entry without the leading word)"""
+    if not modes or len(par) <= MANY:
+        return False, dict(zip(par, PALETTE)), lab
+    ls = [modes[int(n)]["l"] for n in par]
+    return True, {n: PALETTE[l % MANY] for n, l in zip(par, ls)}, {
+        n: rf"$l={l}$ ({ls.count(l)} modes)" if ls.index(l) == i else None for i, (n, l) in enumerate(zip(par, ls))}
+
+
 def power(bx, cx, df, t, names, par, dau, modes, lab) -> None:
     term, P, D = powers(df, modes)
     driven = [n for n in names if modes[int(n)]["g"] < 0.0]
@@ -110,10 +121,13 @@ def power(bx, cx, df, t, names, par, dau, modes, lab) -> None:
     Dw = window_mean(t, D, w)[1][-1]
     share = {n: window_mean(t, term[n], w)[1][-1] / Dw for n in damped}
     many = len(names) > MANY
-    col = dict(zip(par + dau, PALETTE)) if not many else dict(zip(par, PALETTE))
+    forest, col, tag = parent_style(par, modes, lab)
+    if not many:
+        col = dict(zip(par + dau, PALETTE))
     if len(driven) > 1:
         for n in driven:
-            bx.plot(t, term[n], color=col.get(n, "0.4"), lw=1.0, label=r"$2|\gamma|E$ " + lab[n])
+            bx.plot(t, term[n], color=col.get(n, "0.4"), lw=0.4 if forest else 1.0,
+                    label=r"$2|\gamma|E$ " + tag[n] if tag[n] else None)
     for n in sorted(damped, key=share.get, reverse=True):
         if n in col:
             bx.plot(t, term[n], color=col[n], lw=1.0, label=rf"$2\gamma E$ {lab[n]}: {100 * share[n]:.0f}% of $\langle D \rangle_T$")
@@ -159,6 +173,8 @@ def draw(data: pathlib.Path, title: str | None = None, axes=None, n_par: int = 0
     par = [n for n in names if modes.get(int(n), {}).get("gen") == 0] if modes else names[:n_par]
     dau = [n for n in names if n not in par]
 
+    forest, tint, tag = parent_style(par, modes, lab)
+
     rates = bool(modes) and all(int(n) in modes for n in names)
     fig = None
     if axes is not None:
@@ -175,8 +191,9 @@ def draw(data: pathlib.Path, title: str | None = None, axes=None, n_par: int = 0
     else:
         for name in dau:
             ax.plot(t, df[f"E_{name}"], color="0.4", lw=0.4, alpha=0.5)
-        for name, col in zip(par, PALETTE):
-            ax.plot(t, df[f"E_{name}"], color=col, lw=1.6, label="parent " + lab[name])
+        for name in tint:
+            ax.plot(t, df[f"E_{name}"], color=tint[name], lw=0.4 if forest else 1.6,
+                    label=("parents " if forest else "parent ") + tag[name] if tag[name] else None)
         ax.plot([], [], color="0.4", lw=0.8, label=f"{len(dau)} daughters")
     for name, col in zip(par, PALETTE):
         e_th, e_eq = eth.get(lab[name], (None, None))
@@ -184,13 +201,17 @@ def draw(data: pathlib.Path, title: str | None = None, axes=None, n_par: int = 0
             ax.axhline(e_th, color=col, lw=0.9, ls=(0, (6, 3)), label=r"$E_{\rm th}$ " + lab[name])
         if e_eq:
             ax.axhline(e_eq, color=col, lw=0.9, ls=(0, (2, 2)), label=r"$E_{\rm eq}$ " + lab[name])
-    ax.legend(fontsize=8, framealpha=0.9)
+    leg = [ax.legend(fontsize=8, framealpha=0.9)]
     head = title or str(data)
-    ax.set_title(f"{head}\nparents {', '.join(lab[n] for n in par)};  {len(dau)} daughters", fontsize=10)
+    who = f"{len(par)} parents" if forest else f"parents {', '.join(lab[n] for n in par)}"
+    ax.set_title(f"{head}\n{who};  {len(dau)} daughters", fontsize=10)
 
     ax.set(yscale="log", xlabel="" if rates else "Time [s]", ylim=(1e-34,1e-1), ylabel=r"Mode Energy  $[E_\star]$")
     if rates:
         power(bx, cx, df, t, names, par, dau, modes, lab)
+        leg.append(bx.get_legend())
+    for h in (h for g in leg if forest for h in g.get_lines()):   # 0.4 pt shows no colour
+        h.set_linewidth(max(h.get_linewidth(), 1.6))
     return fig
 
 

@@ -30,7 +30,7 @@
    A difference triplet, c at |omega_x - omega_y|, needs the two parents at opposite signs, which
    signing by generation cannot give.
 
-   --only l,n (repeatable): --each-parent for these parents only.
+   --only l,n (repeatable): these driven modes only, for the ladders, candidates.csv and the kappa computed.
    --granddaughters: per parent p, its mixed pair p -> b + c (b damped, c driven, gamma_p + gamma_b + gamma_c > 0)
    of largest gamma sum, then c's damped pairs by E_th; gen 0 p, 1 b and c, 2 c's daughters.
    --forest: every triplet among l <= 4, -30 <= n_pg <= 20 (--forest-l-max, --forest-n-min, --forest-n-max),
@@ -221,7 +221,7 @@ int main (int argc, char** argv) {
     app.add_option("--gamma", gamma_mode)->check(CLI::IsMember({"rad", "tot"}));
     app.add_option("--parent", parent_s, "l,n of a parent; one or two");
     app.add_flag("--each-parent", each_parent, "one ladder per driven l <= --parent-l-max mode");
-    app.add_option("--only", only_s, "l,n: --each-parent for these only; repeatable");
+    app.add_option("--only", only_s, "l,n: these driven modes only; repeatable");
     app.add_flag("--granddaughters", gd, "mixed pair (b damped, c driven) first, then c's damped pairs");
     app.add_flag("--forest", forest, "every triplet among l <= 4, -30 <= n_pg <= 20");
     app.add_option("--forest-l-max", forest_l);
@@ -275,6 +275,11 @@ int main (int argc, char** argv) {
             return 1;
         }
         driven.insert(k);
+    }
+    if (!only_s.empty()) {                       // before any kappa
+        std::set<Key> only;
+        for (const auto& s : only_s) only.insert(parse_key(s));
+        for (auto it = driven.begin() ; it != driven.end() ;) it = only.count(*it) ? std::next(it) : driven.erase(it);
     }
 
     if (forest) {
@@ -479,12 +484,6 @@ int main (int argc, char** argv) {
         for (const auto& s : parent_s) sets.back().push_back(parse_key(s));
     }
     if (each_parent) for (Key k : driven) if (k.first <= parent_l_max) sets.push_back({k});
-    if (!only_s.empty()) {
-        std::set<Key> only;
-        for (const auto& s : only_s) only.insert(parse_key(s));
-        sets.erase(std::remove_if(sets.begin(), sets.end(), [&](const std::vector<Key>& ps) {
-            return ps.size() == 1 && !only.count(ps[0]); }), sets.end());
-    }
     if (n_pairs > 0) {
         std::vector<std::tuple<double, Key, Key>> coupled;
         for (Key a : driven)
